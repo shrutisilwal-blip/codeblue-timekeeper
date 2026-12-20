@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACLS Resuscitation Timekeeper</title>
+<style>
+body {font-family:sans-serif; background:#f0f4f8; margin:0; padding:20px;}
+h1 {color:#1e3a8a;}
+button {margin:2px;padding:8px 12px;border-radius:8px;border:none;cursor:pointer;}
+button:disabled {opacity:0.6;cursor:not-allowed;}
+button.done {outline:3px solid #16a34a;}
+.card {background:#fff;padding:12px;margin:12px 0;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,0.1);}
+.card h3 {margin-top:0; color:#1e40af;}
+textarea {width:100%; border-radius:8px; padding:6px; resize:none; box-sizing:border-box;}
+#logList {list-style:none; padding:0;}
+#logList li {border-bottom:1px solid #e5e7eb; padding:4px 0;}
+input[type=text]{padding:6px 8px; border-radius:6px; border:1px solid #ccc;}
+select {padding:4px 6px; border-radius:6px;}
+.countdown {font-weight:bold; font-size:1.1em; color:#ef4444;}
+#clock {font-size:2em; font-weight:bold; color:#1e3a8a;}
+.meta label {margin-right:10px; display:inline-block; margin-bottom:6px;}
+.small {font-size:0.85em; color:#555;}
+#status {font-weight:bold; margin-top:6px;}
+#summary {white-space:pre-line; font-family:monospace; font-size:0.9em;}
+</style>
+</head>
+<body>
+
+<h1>ACLS Resuscitation Timekeeper</h1>
+
+<div class="card meta">
+<label>Event ID: <input type="text" id="eventId" placeholder="e.g. CB-014"></label>
+<label>Phase:
+  <select id="phase"><option>Baseline</option><option>Post</option></select>
+</label>
+<label>Observer: <input type="text" id="observer" placeholder="Name or code"></label>
+<div class="small">Use an event ID only. Do not enter patient names or hospital numbers.</div>
+</div>
+
+<div class="card">
+<h3>Elapsed since arrest recognition</h3>
+<div id="clock">00:00</div>
+<div id="status" class="small"></div>
+</div>
+
+<div class="card">
+<h3>Study Time Points</h3>
+<div class="small">Code Blue Activated also starts the code and CPR cycles and begins the spoken prompts.</div>
+<button id="recogBtn" style="background:#0ea5e9;color:white;">1. Arrest Recognized</button>
+<button id="activBtn" style="background:#0284c7;color:white;">2. Code Blue Activated</button>
+<button id="arrivalBtn" style="background:#0369a1;color:white;">3. Team Arrived</button>
+<div class="small">First shock and first epinephrine are marked automatically from the buttons below.</div>
+</div>
+
+<div class="card">
+<h3>Code Controls</h3>
+<button id="startCodeBtn" style="background:#10b981; color:white;">Start Code</button>
+<button id="roscBtn" style="background:#facc15; color:black;">ROSC</button>
+<button id="terminateBtn" style="background:#ef4444; color:white;">Terminate</button>
+<button id="undoBtn" style="background:#64748b; color:white;">Undo Last Entry</button>
+</div>
+
+<div class="card">
+<h3>Voice Prompts and Commands</h3>
+<button id="promptBtn" style="background:#0d9488;color:white;">Spoken prompts: On</button>
+<button id="voiceBtn" style="background:#7c3aed;color:white;">Voice commands: Off</button>
+<label class="small"><input type="checkbox" id="requireLog"> Require the word "log" before a command (fewer false triggers)</label>
+<div class="small">Spoken prompts: the app tells you to start the code, switch compressors every 2 minutes, check rhythm, and give epinephrine. Voice commands (Chrome, internet and microphone needed): just say "rhythm check", "switch CPR", "start CPR", "amiodarone 300", "amiodarone 150", "lidocaine", "BVM", "advanced airway", "capnography", "oxygen", "undo". After each rhythm check say "shockable" or "non-shockable" (also "VF", "asystole", "PEA"). Say "epinephrine" (or "adrenaline") to log every dose, including the first. Later shocks ("shock two") also work. Saying "Code Blue" or "activated" records Code Blue activated and starts the whole sequence (code, CPR, 2-minute cycles). Voice has a 1-2 second delay, so tap the button instead when exact timing matters. Arrest recognized, team arrived, ROSC, Terminate, and the first shock stay as taps. A first epinephrine logged by voice is delayed by 1-2 seconds.</div>
+<div id="voiceStatus" class="small"></div>
+</div>
+
+<div class="card">
+<h3>CPR / Rhythm / Epinephrine</h3>
+<label>Compressions rate:
+<select id="compressionRate">
+  <option value="100">100/min</option>
+  <option value="110">110/min</option>
+  <option value="120">120/min</option>
+</select>
+</label>
+<div>Next CPR switch: <span id="cprCountdown" class="countdown">2:00</span></div>
+<button id="startCprBtn" style="background:#3b82f6;color:white;">Start CPR</button>
+<button id="switchCprBtn" style="background:#60a5fa;color:white;">Switch CPR</button>
+
+<div>Next Rhythm Check: <span id="rhythmCountdown" class="countdown">2:00</span></div>
+<button id="rhythmCheckBtn" style="background:#818cf8;color:white;">Rhythm Check</button>
+<button id="rhythmShockBtn" style="background:#e11d48;color:white;">Shockable (VF/pVT)</button>
+<button id="rhythmNonBtn" style="background:#475569;color:white;">Non-shockable (PEA/Asystole)</button>
+
+<div>Epinephrine Window: 3 min: <span id="epi3Countdown" class="countdown">—</span>, 5 min: <span id="epi5Countdown" class="countdown">—</span></div>
+<button id="epiBtn" style="background:#f97316;color:white;">Give Epinephrine</button>
+</div>
+
+<div class="card">
+<h3>Compression and Breath Counter (30:2)</h3>
+<div id="ctrBig" style="font-size:2.2em;font-weight:bold;text-align:center;padding:10px;border-radius:10px;background:#e2e8f0;">&mdash;</div>
+<div id="ctrSub" class="small" style="text-align:center;margin-bottom:6px;"></div>
+<button id="ctrBtn" style="background:#0f766e;color:white;">Counter: On</button>
+<button id="ctrPauseBtn" style="background:#64748b;color:white;">Pause / Resume</button>
+<div class="small">Starts with CPR. Clicks at the compression rate chosen above (higher click on the first of each 30), then a double low tone for the 2 breaths and a pause of about 5 seconds. After "Advanced Airway": continuous clicks and a low tone every 6 seconds for a breath. It pauses at each 2-minute rhythm check and resumes when you record the rhythm or a shock.</div>
+</div>
+
+<div class="card">
+<h3>Shocks</h3>
+<button id="shock1Btn" style="background:#f43f5e;color:white;">Shock #1 (200J)</button>
+<button id="shock2Btn" style="background:#f472b6;color:white;">Shock #2 (200J)</button>
+<button id="shock3Btn" style="background:#ec4899;color:white;">Shock #3 (200J)</button>
+<button id="shockCustomBtn" style="background:#c084fc;color:white;">Custom Shock</button>
+</div>
+
+<div class="card">
+<h3>Medications</h3>
+<button id="amio300Btn" style="background:#6366f1;color:white;">Amiodarone 300 mg</button>
+<button id="amio150Btn" style="background:#818cf8;color:white;">Amiodarone 150 mg</button>
+<button id="lidoBtn" style="background:#8b5cf6;color:white;">Lidocaine</button>
+<button id="otherMedBtn" style="background:#a78bfa;color:white;">Other Med</button>
+</div>
+
+<div class="card">
+<h3>Airway & Oxygen</h3>
+<button id="bvmBtn" style="background:#22c55e;color:white;">BVM Applied</button>
+<button id="advAirwayBtn" style="background:#16a34a;color:white;">Advanced Airway</button>
+<button id="capnoBtn" style="background:#14b8a6;color:white;">Capnography</button>
+<button id="oxygenBtn" style="background:#06b6d4;color:white;">Oxygen</button>
+</div>
+
+<div class="card">
+<h3>Notes</h3>
+<textarea id="notes" rows="3" placeholder="Free-text notes (Hs & Ts, potassium, temperature, delays, etc.)"></textarea>
+</div>
+
+<div class="card">
+<h3>Save / Export</h3>
+<button id="csvBtn" style="background:#0f766e;color:white;">Download CSV</button>
+<button id="sheetBtn" style="background:#1d4ed8;color:white;">Send to Sheet</button>
+<button id="newBtn" style="background:#475569;color:white;">New Code</button>
+<div id="saveMsg" class="small"></div>
+<div id="summary"></div>
+</div>
+
+<div class="card">
+<h3>Event Log</h3>
+<ul id="logList"></ul>
+</div>
+
+<script>
+// Paste your Apps Script web app URL here (Deploy > Web app). Leave empty to use CSV only.
+const SHEET_URL = 'https://script.google.com/a/macros/pahs.edu.np/s/AKfycbyDUBhgDwfXd9qRHRV2BF_FJMBq1GFxBdGt6hZPkeOxLJZFiQZmeQS54nWO8KCMfKnekA/exec';
+
+const KEY = 'acls_timekeeper_state_v2';
+const $ = id => document.getElementById(id);
+
+function pad(n){return String(n).padStart(2,'0');}
+function idStamp(){const d=new Date();return d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'-'+pad(d.getHours())+pad(d.getMinutes());}
+function fresh(){
+  return {meta:{eventId:'CB-'+idStamp(), phase:'Baseline', observer:''}, notes:'',
+    log:[], marks:{}, active:false, ended:false, sent:false,
+    cprDue:null, rhythmDue:null, epiLast:null, epiCount:0, epi3Fired:false, epi5Fired:false};
+}
+function load(){try{const s=JSON.parse(localStorage.getItem(KEY));return s&&s.log?s:null;}catch(e){return null;}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
+let S = load() || fresh();
+
+// ---------- audio (works offline; unlocked by the first tap) ----------
+let actx=null;
+function unlock(){
+  if(!actx){try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}
+  if(actx&&actx.state==='suspended') actx.resume();
+}
+document.addEventListener('click',unlock);
+document.addEventListener('touchstart',unlock);
+function beep(){
+  if(navigator.vibrate) navigator.vibrate(300);
+  if(!actx) return;
+  for(let i=0;i<3;i++){
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.frequency.value=880; g.gain.value=0.25;
+    o.connect(g); g.connect(actx.destination);
+    const t=actx.currentTime+i*0.35;
+    o.start(t); o.stop(t+0.2);
+  }
+}
+
+// ---------- spoken prompts ----------
+let promptsOn = (function(){try{return localStorage.getItem('acls_prompts')!=='off';}catch(e){return true;}})();
+let spkId=0, ignoreUntil=0;
+function speak(text){
+  if(!promptsOn || !('speechSynthesis' in window)) return;
+  try{
+    const my=++spkId;
+    speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(text);
+    u.lang='en-US'; u.rate=1;
+    u.onend=u.onerror=()=>{ if(my===spkId) ignoreUntil=Date.now()+1500; };
+    ignoreUntil=Infinity;   // do not let the microphone hear the app's own voice
+    speechSynthesis.speak(u);
+  }catch(e){}
+}
+
+// ---------- helpers ----------
+function t0(){return S.marks.recognition || (S.log[0] && S.log[0].ms) || null;}
+function elapsedStr(ms){
+  const r=t0(); if(!r) return '';
+  const s=Math.max(0,Math.round((ms-r)/1000));
+  return Math.floor(s/60)+':'+pad(s%60);
+}
+function formatTime(s){const m=Math.floor(s/60), sec=s%60; return m+":"+pad(sec);}
+function secBetween(k){const r=S.marks.recognition; return (r&&S.marks[k])?Math.round((S.marks[k]-r)/1000):'';}
+
+let voiceFlag=false;
+function addLog(event, details="", extra={}){
+  if(voiceFlag) details = details ? details+' [voice]' : '[voice]';
+  const ms=Date.now();
+  S.log.push(Object.assign({ms:ms, iso:new Date(ms).toISOString(), event:event, details:details}, extra));
+  save(); render();
+}
+
+function ensureActive(){
+  if(!S.active && !S.ended){ S.active=true; addLog("Code started"); }
+}
+
+function beginCode(){
+  const now=Date.now();
+  if(!S.active && !S.ended){ S.active=true; addLog("Code started"); }
+  if(!S.cprDue){
+    addLog("CPR started","Rate "+$('compressionRate').value+"/min (auto from Code Blue activation)");
+    S.cprDue=now+120000;
+    if(!S.rhythmDue) S.rhythmDue=now+120000;
+    startCounter();
+  }
+  save();
+}
+
+function mark(key,label){
+  if(S.marks[key]){alert(label+' is already recorded. Use "Undo Last Entry" if it was a mistake.');return;}
+  S.marks[key]=Date.now();
+  addLog(label,"",{mark:key});
+  if(key==='recognition') speak('Cardiac arrest recognized. Activate Code Blue, start the code, and begin chest compressions.');
+  if(key==='activation'){
+    unlock();
+    beginCode();
+    speak('Code Blue activated. Start CPR now. Compress at 100 to 120 per minute. I will tell you when to change compressors and check rhythm. Give epinephrine as soon as possible if the rhythm is non-shockable.');
+  }
+  if(key==='arrival') speak('Team arrived. Assign roles.');
+}
+
+// ---------- rendering ----------
+function render(){
+  $('eventId').value=S.meta.eventId; $('phase').value=S.meta.phase;
+  $('observer').value=S.meta.observer; $('notes').value=S.notes;
+  const ul=$('logList'); ul.innerHTML='';
+  for(let i=S.log.length-1;i>=0;i--){
+    const e=S.log[i], li=document.createElement('li');
+    const el=elapsedStr(e.ms);
+    li.textContent='['+new Date(e.ms).toLocaleTimeString()+(el?' | +'+el:'')+'] '+e.event+(e.details?' - '+e.details:'');
+    ul.appendChild(li);
+  }
+  [['recogBtn','recognition'],['activBtn','activation'],['arrivalBtn','arrival']].forEach(p=>{
+    $(p[0]).classList.toggle('done', !!S.marks[p[1]]);
+  });
+  const st=[];
+  if(S.active && !S.marks.recognition) st.push('Arrest recognition not yet recorded');
+  if(S.ended) st.push('Code ended');
+  $('status').textContent=st.join(' | ');
+  $('summary').textContent=S.ended?summaryText():'';
+}
+
+function handsOffText(){
+  const cs=S.log.find(e=>e.event==="CPR started"), last=S.log[S.log.length-1];
+  const off=S.log.filter(e=>e.dur!==undefined).reduce((a,e)=>a+e.dur,0);
+  if(!cs||!last||last.ms<=cs.ms) return '';
+  const tot=(last.ms-cs.ms)/1000;
+  const cf=Math.max(0,Math.min(100,Math.round((1-off/tot)*100)));
+  return '\nHands-off time (from counter): '+Math.round(off)+' s of '+Math.round(tot)+' s; approx. compression fraction '+cf+'%';
+}
+
+function summaryText(){
+  const f=k=>{const v=secBetween(k);return v===''?'not recorded':v+' s';};
+  return 'Event '+S.meta.eventId+' ('+S.meta.phase+')\n'+
+    'Recognition to activation: '+f('activation')+'\n'+
+    'Recognition to team arrival: '+f('arrival')+'\n'+
+    'Recognition to first shock: '+f('shock')+'\n'+
+    'Recognition to first epinephrine: '+f('epi')+handsOffText();
+}
+
+// ---------- timers (deadline based, no drift) ----------
+let preFor=0, lastNag=0, pendingCycle=false;
+
+// Checks the 2-minute CPR / rhythm timers. In 30:2 mode the reminder waits for the end of the current 30:2 set.
+function dueCheck(now,force,out){
+  const defer = !force && CTR.run && !CTR.paused && CTR.mode==='30:2';
+  if(S.cprDue){
+    let rem=Math.ceil((S.cprDue-now)/1000);
+    if(rem<=0){
+      if(defer){pendingCycle=true; rem=0;}
+      else{
+        addLog("CPR cycle switch reminder"); S.cprDue=now+120000; rem=120; pendingCycle=false;
+        out.changed=true; out.alarm=true; out.say.push('Two minutes. Change chest compressors.');
+      }
+    } else if(rem<=15 && preFor!==S.cprDue){
+      preFor=S.cprDue; out.say.push('Prepare to switch compressors. Rhythm check in fifteen seconds.');
+    }
+    $('cprCountdown').textContent=formatTime(Math.max(0,rem));
+  }
+  if(S.rhythmDue){
+    let rem=Math.ceil((S.rhythmDue-now)/1000);
+    if(rem<=0){
+      if(defer){pendingCycle=true; rem=0;}
+      else{
+        addLog("Rhythm check reminder"); S.rhythmDue=now+120000; rem=120; pendingCycle=false;
+        out.changed=true; out.alarm=true;
+        out.say.push('Pause compressions. Check rhythm and say shockable or non-shockable.');
+        pauseCounter('rhythm check');
+      }
+    }
+    $('rhythmCountdown').textContent=formatTime(Math.max(0,rem));
+  }
+}
+function flushDue(){
+  const out={say:[],alarm:false,changed:false};
+  dueCheck(Date.now(),true,out);
+  if(out.alarm) beep();
+  if(out.say.length) speak(out.say.join(' '));
+  if(out.changed) save();
+}
+
+function tick(){
+  const now=Date.now();
+  const r=t0();
+  $('clock').textContent = r ? formatTime(Math.max(0,Math.floor((now-r)/1000))) : '00:00';
+  if(S.marks.recognition && !S.cprDue && !S.ended){
+    if(now-S.marks.recognition>10000 && now-lastNag>15000){
+      lastNag=now; speak('Start CPR now. Say start CPR, or tap Start CPR.');
+    }
+  }
+  if(!S.active || S.ended){return;}
+  const out={say:[],alarm:false,changed:false};
+  dueCheck(now,false,out);
+  if(S.epiLast){
+    const r3=Math.ceil((S.epiLast+180000-now)/1000), r5=Math.ceil((S.epiLast+300000-now)/1000);
+    $('epi3Countdown').textContent = r3>0?formatTime(r3):'DUE';
+    $('epi5Countdown').textContent = r5>0?formatTime(r5):'OVERDUE';
+    if(r3<=0 && !S.epi3Fired){S.epi3Fired=true; out.alarm=true; addLog("Epinephrine 3 min reminder"); out.say.push('Epinephrine due. Give adrenaline now.'); out.changed=true;}
+    if(r5<=0 && !S.epi5Fired){S.epi5Fired=true; out.alarm=true; addLog("Epinephrine 5 min latest reminder"); out.say.push('Epinephrine overdue.'); out.changed=true;}
+  }
+  if(out.alarm) beep();
+  if(out.say.length) speak(out.say.join(' '));
+  if(out.changed) save();
+}
+setInterval(tick,250);
+
+// ---------- 30:2 compression / breath counter ----------
+let ctrOn=(function(){try{return localStorage.getItem('acls_counter')!=='off';}catch(e){return true;}})();
+const CTR={cycles:0,lastComp:0,pauseStart:0,run:false,paused:false,mode:S.log.some(e=>e.event==="Advanced airway placed")?'continuous':'30:2',phase:'comp',cnt:0,next:0,step:0,lastBreath:0,timer:null};
+
+function tone(freq,dur,vol){
+  if(!actx) return;
+  try{
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.frequency.value=freq; g.gain.value=vol;
+    o.connect(g); g.connect(actx.destination);
+    const t=actx.currentTime; o.start(t); o.stop(t+dur);
+  }catch(e){}
+}
+function ctrInterval(){return 60000/parseInt($('compressionRate').value,10);}
+
+function ctrShow(){
+  const big=$('ctrBig'), sub=$('ctrSub');
+  if(!ctrOn){big.textContent='Counter off'; sub.textContent=''; big.style.background='#e2e8f0'; return;}
+  if(!CTR.run){big.textContent='\u2014'; sub.textContent='Starts with CPR'; big.style.background='#e2e8f0'; return;}
+  if(CTR.paused){big.textContent='PAUSED'; sub.textContent='Resumes when you record the rhythm or a shock, or press Pause / Resume'; big.style.background='#fde68a'; return;}
+  if(CTR.mode==='30:2'){
+    if(CTR.phase==='comp'){big.textContent=CTR.cnt+' / 30'; sub.textContent='COMPRESS at '+$('compressionRate').value+'/min'; big.style.background='#bbf7d0';}
+    else {big.textContent='BREATHE x2'; sub.textContent='2 breaths, about 1 second each, then resume compressions'; big.style.background='#bfdbfe';}
+  } else {
+    const left=Math.max(0,Math.ceil((CTR.lastBreath+6000-Date.now())/1000));
+    big.textContent='CONTINUOUS'; sub.textContent='Compress. Next breath in '+left+' s (1 breath every 6 s)'; big.style.background='#bbf7d0';
+  }
+}
+
+function startCounter(){
+  if(!ctrOn) return;
+  CTR.run=true; CTR.paused=false; CTR.phase='comp'; CTR.cnt=0; CTR.step=0;
+  CTR.next=Date.now()+300; CTR.lastBreath=Date.now(); CTR.cycles=0; pendingCycle=false;
+  clearInterval(CTR.timer); CTR.timer=setInterval(ctrTick,40);
+  ctrShow();
+}
+function pauseCounter(reason){
+  if(CTR.run && !CTR.paused){
+    CTR.paused=true; CTR.pauseStart=Date.now();
+    addLog("Compressions paused",reason,{type:'pause'});
+  }
+}
+function stopCounter(){CTR.run=false; CTR.paused=false; clearInterval(CTR.timer); ctrShow();}
+function resumeCounter(){
+  if(!ctrOn) return;
+  if(!CTR.run){ if(S.active && !S.ended) startCounter(); return; }
+  if(CTR.paused){
+    const dur=Math.round((Date.now()-CTR.pauseStart)/100)/10;
+    CTR.paused=false; CTR.phase='comp'; CTR.cnt=0; CTR.next=Date.now()+300; CTR.lastBreath=Date.now();
+    addLog("Compressions resumed","Hands-off "+dur+" s",{type:'pause',dur:dur});
+  }
+  ctrShow();
+}
+
+function ctrTick(){
+  if(!CTR.run || CTR.paused) return;
+  const now=Date.now();
+  if(CTR.next && now-CTR.next>1500) CTR.next=now;      // recover after a throttled tab
+  if(CTR.mode==='30:2'){
+    if(CTR.phase==='comp'){
+      if(now>=CTR.next){
+        CTR.cnt++;
+        tone(CTR.cnt===1?1300:900,0.04,0.2);
+        CTR.next+=ctrInterval();
+        if(CTR.cnt>=30){CTR.phase='breath'; CTR.step=0; CTR.next=now+ctrInterval(); CTR.lastComp=now;}
+      }
+    } else if(now>=CTR.next){
+      if(CTR.step===0){tone(420,0.5,0.3); CTR.step=1; CTR.next=now+2500;}
+      else if(CTR.step===1){tone(420,0.5,0.3); CTR.step=2; CTR.next=now+2000;}
+      else {
+        CTR.phase='comp'; CTR.cnt=0; CTR.next=now+200; CTR.cycles++;
+        const pause=Math.round((now+200-CTR.lastComp)/100)/10;
+        addLog("30:2 cycle #"+CTR.cycles,"30 compressions at "+$('compressionRate').value+"/min, 2 breaths, pause "+pause+" s",{type:'cycle',dur:pause});
+        if(pendingCycle){pendingCycle=false; flushDue();}
+      }
+    }
+  } else {
+    if(now>=CTR.next){tone(900,0.04,0.2); CTR.next+=ctrInterval();}
+    if(now-CTR.lastBreath>=6000){tone(420,0.5,0.3); CTR.lastBreath=now;}
+  }
+  ctrShow();
+}
+
+$('ctrBtn').onclick=()=>{
+  unlock();
+  ctrOn=!ctrOn;
+  try{localStorage.setItem('acls_counter',ctrOn?'on':'off');}catch(e){}
+  $('ctrBtn').textContent='Counter: '+(ctrOn?'On':'Off');
+  if(!ctrOn) stopCounter(); else if(S.active && !S.ended) startCounter(); else ctrShow();
+};
+$('ctrBtn').textContent='Counter: '+(ctrOn?'On':'Off');
+$('ctrPauseBtn').onclick=()=>{
+  unlock();
+  if(CTR.run && !CTR.paused){pauseCounter('manual'); ctrShow();} else resumeCounter();
+};
+ctrShow();
+
+// ---------- study time points ----------
+$('recogBtn').onclick=()=>mark('recognition','Arrest recognized');
+$('activBtn').onclick=()=>mark('activation','Code Blue activated');
+$('arrivalBtn').onclick=()=>mark('arrival','Team arrived');
+
+// ---------- Code Controls ----------
+$('startCodeBtn').onclick=()=>{
+  unlock();
+  if(S.active||S.ended) return;
+  S.active=true;
+  addLog("Code started");
+  speak('Code started. Begin high quality CPR. Compress at 100 to 120 per minute.');
+};
+
+function endCode(reason){
+  if(S.ended) return;
+  addLog(reason);
+  S.active=false; S.ended=true; stopCounter();
+  S.cprDue=S.rhythmDue=null;
+  save(); render();
+  $('cprCountdown').textContent='2:00'; $('rhythmCountdown').textContent='2:00';
+  $('saveMsg').textContent='Code ended. Download the CSV and/or send to the Sheet.';
+  speak(reason==="ROSC achieved" ? 'ROSC achieved. Begin post arrest care.' : 'Code ended.');
+}
+$('roscBtn').onclick=()=>endCode("ROSC achieved");
+$('terminateBtn').onclick=()=>endCode("Code terminated");
+
+$('undoBtn').onclick=()=>{
+  if(!S.log.length) return;
+  const e=S.log.pop();
+  if(e.mark) delete S.marks[e.mark];
+  if(e.event==="Code started") S.active=false;
+  if(e.event==="Advanced airway placed"){CTR.mode='30:2'; CTR.phase='comp'; CTR.cnt=0; ctrShow();}
+  if(e.event==="ROSC achieved"||e.event==="Code terminated"){S.ended=false;S.active=true;}
+  if(e.rhythm){ const rr=S.log.filter(x=>x.rhythm); S.rhythm=rr.length?rr[rr.length-1].rhythm:null; }
+  if(e.type==='epi'){
+    const eps=S.log.filter(x=>x.type==='epi');
+    S.epiCount=eps.length; S.epiLast=eps.length?eps[eps.length-1].ms:null;
+    S.epi3Fired=S.epi5Fired=false;
+    if(!S.epiLast){$('epi3Countdown').textContent='—';$('epi5Countdown').textContent='—';}
+  }
+  save(); render();
+};
+
+// ---------- CPR / Rhythm / Epinephrine ----------
+$('startCprBtn').onclick=()=>{
+  unlock();
+  ensureActive();
+  const now=Date.now();
+  addLog("CPR started","Rate "+$('compressionRate').value+"/min");
+  S.cprDue=now+120000;
+  if(!S.rhythmDue) S.rhythmDue=now+120000;
+  save();
+  startCounter();
+  speak('CPR started. Begin compressions, 30 to 2 until an advanced airway is placed. I will tell you when to switch compressors and check rhythm.');
+};
+$('switchCprBtn').onclick=()=>{
+  ensureActive();
+  addLog("CPR compressor switched");
+  S.cprDue=Date.now()+120000; save();
+};
+$('rhythmCheckBtn').onclick=()=>{
+  ensureActive();
+  addLog("Rhythm check","Document VF/VT/PEA/Asystole/ROSC");
+  S.rhythmDue=Date.now()+120000; save();
+};
+function shocksGiven(){return S.log.filter(e=>/^Shock/.test(e.event)).length;}
+function rhythmResult(kind){
+  ensureActive();
+  const now=Date.now();
+  addLog(kind==='shockable'?"Rhythm: shockable (VF/pVT)":"Rhythm: non-shockable (PEA/asystole)","",{rhythm:kind});
+  S.rhythm=kind; S.rhythmDue=now+120000; save();
+  resumeCounter();
+  if(kind==='shockable'){
+    speak('Shockable rhythm. Charge and deliver the shock. Resume CPR immediately after.');
+  } else if(S.epiCount===0){
+    speak('Non-shockable rhythm. Give epinephrine now. Continue CPR.');
+  } else {
+    speak('Non-shockable rhythm. Continue CPR. Epinephrine every three to five minutes.');
+  }
+}
+$('rhythmShockBtn').onclick=()=>rhythmResult('shockable');
+$('rhythmNonBtn').onclick=()=>rhythmResult('non');
+
+$('epiBtn').onclick=()=>{
+  ensureActive();
+  const now=Date.now();
+  S.epiCount++; S.epiLast=now; S.epi3Fired=false; S.epi5Fired=false;
+  const first=!S.marks.epi;
+  if(first) S.marks.epi=now;
+  addLog("Epinephrine 1 mg IV/IO","Dose #"+S.epiCount,{type:'epi', mark:first?'epi':undefined});
+  speak('Epinephrine given. Next dose in three to five minutes.');
+};
+
+// ---------- Shocks ----------
+function shock(label,details){
+  const first=!S.marks.shock;
+  if(first) S.marks.shock=Date.now();
+  addLog(label,details,{mark:first?'shock':undefined});
+  resumeCounter();
+  speak('Shock delivered. Resume CPR immediately.' + (shocksGiven()>=3 && S.epiCount===0 ? ' Three shocks given. Consider epinephrine.' : ''));
+}
+$('shock1Btn').onclick=()=>shock("Shock #1 delivered","200 J biphasic");
+$('shock2Btn').onclick=()=>shock("Shock #2 delivered","200 J biphasic");
+$('shock3Btn').onclick=()=>shock("Shock #3 delivered","200 J biphasic");
+$('shockCustomBtn').onclick=()=>{
+  const j=prompt("Enter energy (J):","200");
+  if(j) shock("Shock delivered",j+" J biphasic");
+};
+
+// ---------- Medications ----------
+$('amio300Btn').onclick=()=>addLog("Amiodarone 300 mg IV/IO");
+$('amio150Btn').onclick=()=>addLog("Amiodarone 150 mg IV/IO");
+$('lidoBtn').onclick=()=>addLog("Lidocaine given");
+$('otherMedBtn').onclick=()=>{
+  const m=prompt("Medication and dose:");
+  if(m) addLog("Medication",m);
+};
+
+// ---------- Airway ----------
+$('bvmBtn').onclick=()=>addLog("BVM applied");
+$('advAirwayBtn').onclick=()=>{
+  addLog("Advanced airway placed");
+  CTR.mode='continuous'; CTR.lastBreath=Date.now(); CTR.next=Date.now()+300; ctrShow();
+  speak('Advanced airway placed. Give one breath every 6 seconds with continuous compressions. Confirm with capnography.');
+};
+$('capnoBtn').onclick=()=>addLog("Capnography connected");
+$('oxygenBtn').onclick=()=>addLog("Oxygen started");
+
+// ---------- voice commands (optional) ----------
+const VOICE_CMDS=[
+  [/code blue|activated|activate/,'activBtn','act'],
+  [/\bundo\b/,'undoBtn'],
+  [/non.?shockable|asystole|\bpea\b|pulseless electrical/,'rhythmNonBtn'],
+  [/shockable|\bvf\b|v fib|ventricular fibrillation|pulseless v/,'rhythmShockBtn'],
+  [/amiodarone.*(300|three hundred)/,'amio300Btn'],
+  [/amiodarone.*(150|one fifty|one hundred (and )?fifty)/,'amio150Btn'],
+  [/lidocaine|lignocaine/,'lidoBtn'],
+  [/shock.*(\b1\b|one)/,'shock1Btn','shock'],
+  [/shock.*(\b2\b|two)/,'shock2Btn','shock'],
+  [/shock.*(\b3\b|three)/,'shock3Btn','shock'],
+  [/epinephrine|adrenaline|\bepi\b/,'epiBtn','epi'],
+  [/rhythm/,'rhythmCheckBtn'],
+  [/switch/,'switchCprBtn'],
+  [/(start|begin) (cpr|compressions)/,'startCprBtn'],
+  [/\bbvm\b|bag mask|bag and mask/,'bvmBtn'],
+  [/advanced airway|intubat/,'advAirwayBtn'],
+  [/capno/,'capnoBtn'],
+  [/oxygen/,'oxygenBtn']
+];
+let recog=null, voiceOn=false, lastCmd='', lastCmdMs=0;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+
+function handleVoice(text){
+  if(Date.now()<ignoreUntil) return;
+  text=text.toLowerCase().trim();
+  $('voiceStatus').textContent='Heard: "'+text+'"';
+  if($('requireLog').checked && !/\blog\b/.test(text)) return;
+  for(const c of VOICE_CMDS){
+    if(c[0].test(text)){
+      const now=Date.now();
+      if(c[1]===lastCmd && now-lastCmdMs<3000) return;
+      if(c[2]==='act' && S.marks.activation) return;
+      if(c[2]==='shock' && !S.marks.shock){$('voiceStatus').textContent='First shock must be tapped. Heard: "'+text+'"';return;}
+      if(S.ended && c[1]!=='undoBtn'){return;}
+      lastCmd=c[1]; lastCmdMs=now;
+      voiceFlag=true;
+      try{$(c[1]).click();}finally{voiceFlag=false;}
+      $('voiceStatus').textContent='Logged: '+$(c[1]).textContent+' (heard: "'+text+'")';
+      return;
+    }
+  }
+  $('voiceStatus').textContent='No matching command. Heard: "'+text+'"';
+}
+
+function startVoice(){
+  if(!SR){alert('Voice commands need Google Chrome.');return;}
+  recog=new SR();
+  recog.lang='en-US'; recog.continuous=true; recog.interimResults=false;
+  recog.onresult=ev=>{
+    for(let i=ev.resultIndex;i<ev.results.length;i++){
+      if(ev.results[i].isFinal) handleVoice(ev.results[i][0].transcript);
+    }
+  };
+  recog.onerror=ev=>{
+    if(ev.error==='not-allowed'||ev.error==='service-not-allowed'){
+      voiceOn=false; $('voiceBtn').textContent='Voice commands: Off';
+      $('voiceStatus').textContent='Microphone blocked. Allow microphone access (works best on an https page).';
+    }
+  };
+  recog.onend=()=>{ if(voiceOn){try{recog.start();}catch(e){}} };
+  voiceOn=true; $('voiceBtn').textContent='Voice commands: On';
+  $('voiceStatus').textContent='Listening... say a command.';
+  try{recog.start();}catch(e){}
+}
+function stopVoice(){
+  voiceOn=false; $('voiceBtn').textContent='Voice commands: Off';
+  if(recog){try{recog.stop();}catch(e){}}
+  $('voiceStatus').textContent='';
+}
+$('promptBtn').onclick=()=>{
+  promptsOn=!promptsOn;
+  try{localStorage.setItem('acls_prompts',promptsOn?'on':'off');}catch(e){}
+  $('promptBtn').textContent='Spoken prompts: '+(promptsOn?'On':'Off');
+  if(promptsOn) speak('Spoken prompts on.'); else {try{speechSynthesis.cancel();}catch(e){}}
+};
+$('promptBtn').textContent='Spoken prompts: '+(promptsOn?'On':'Off');
+$('voiceBtn').onclick=()=>{unlock(); voiceOn?stopVoice():startVoice();};
+
+// ---------- meta + notes (autosaved) ----------
+$('eventId').oninput=e=>{S.meta.eventId=e.target.value;save();};
+$('phase').onchange=e=>{S.meta.phase=e.target.value;save();};
+$('observer').oninput=e=>{S.meta.observer=e.target.value;save();};
+$('notes').oninput=e=>{S.notes=e.target.value;save();};
+
+// ---------- CSV ----------
+function esc(v){return '"'+String(v===undefined||v===null?'':v).replace(/"/g,'""')+'"';}
+function downloadCSV(){
+  const r=t0();
+  let csv="EventID,Phase,Observer,Time_ISO,Elapsed_s,Event,Details\n";
+  S.log.forEach(e=>{
+    const el=r?Math.round((e.ms-r)/1000):'';
+    csv+=[esc(S.meta.eventId),esc(S.meta.phase),esc(S.meta.observer),esc(e.iso),esc(el),esc(e.event),esc(e.details)].join(',')+"\n";
+  });
+  csv+="\n"+esc("Notes")+","+esc(S.notes)+"\n";
+  const blob=new Blob([csv],{type:"text/csv;charset=utf-8;"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;
+  a.download='ACLS_Code_Log_'+(S.meta.eventId||'event')+'_'+new Date().toISOString().slice(0,19).replace(/:/g,'-')+'.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+$('csvBtn').onclick=downloadCSV;
+
+// ---------- Send to Google Sheet ----------
+$('sheetBtn').onclick=()=>{
+  if(!SHEET_URL){alert('SHEET_URL is empty. Paste your Apps Script web app URL at the top of the script.');return;}
+  if(!S.marks.recognition && !confirm('Arrest recognition was not recorded. Send anyway?')) return;
+  const first=S.log.length?new Date(S.log[0].ms):new Date();
+  const payload={
+    eventId:S.meta.eventId, phase:S.meta.phase, observer:S.meta.observer,
+    date:first.getFullYear()+'-'+pad(first.getMonth()+1)+'-'+pad(first.getDate()),
+    rhythm:(function(){const rh=S.log.find(x=>x.rhythm);return rh?(rh.rhythm==='shockable'?'Shockable (VF/pVT)':'Non-shockable (PEA/Asystole)'):'';})(),
+    times:S.marks, notes:S.notes,
+    fullLog:S.log.map(e=>({iso:e.iso,event:e.event,details:e.details}))
+  };
+  $('saveMsg').textContent='Sending...';
+  fetch(SHEET_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)})
+    .then(()=>{S.sent=true;save();$('saveMsg').textContent='Request sent. Check the Events sheet to confirm the row was added.';})
+    .catch(()=>{$('saveMsg').textContent='Could not send (no connection?). Data is saved on this device. Download the CSV or try again.';});
+};
+
+// ---------- New code ----------
+$('newBtn').onclick=()=>{
+  if(S.log.length && !S.ended && !confirm('This code has not been ended. Start a new code and clear the current log?')) return;
+  if(S.log.length && S.ended && !S.sent && !confirm('This event has not been sent to the Sheet. Clear it anyway? (Download the CSV first if needed.)')) return;
+  S=fresh(); save(); render();
+  CTR.mode='30:2'; stopCounter();
+  ['cprCountdown','rhythmCountdown'].forEach(id=>$(id).textContent='2:00');
+  ['epi3Countdown','epi5Countdown'].forEach(id=>$(id).textContent='—');
+  $('saveMsg').textContent='';
+};
+
+render();
+</script>
+
+</body>
+</html>
